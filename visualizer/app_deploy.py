@@ -1,33 +1,22 @@
-import os
-from pathlib import Path
-
 import pandas as pd
-import requests
 import streamlit as st
 
-API = os.environ.get("CS5489_API", "http://127.0.0.1:8000")
-IMG_DIR = Path(__file__).resolve().parent.parent / "data" / "coco_val2017" / "val2017"
-
-
-def api(path, **params):
-    r = requests.get(f"{API}{path}", params=params, timeout=600)
-    r.raise_for_status()
-    return r.json()
+import deploy_service as svc
 
 
 @st.cache_data(ttl=600)
 def models():
-    return api("/models")
+    return [svc.model_info(tag) for tag in svc.MODELS]
 
 
 @st.cache_data(ttl=600)
 def evaluation(tag):
-    return api("/eval", tag=tag)
+    return svc.evaluate(tag)
 
 
 @st.cache_data(ttl=600)
 def test_images():
-    return api("/images", limit=300)
+    return svc.test_images(limit=300)
 
 
 st.set_page_config(page_title="CS5489 retrieval", layout="wide")
@@ -44,7 +33,15 @@ k = st.sidebar.slider("Results", 1, 20, 8)
 checkpoint = next(m["checkpoint"] for m in info if m["tag"] == tag) or "zero-shot weights"
 
 st.title("Image retrieval with natural language")
-st.caption(f"service {API} | checkpoint {checkpoint}")
+st.caption(f"Direct model inference | device {svc.DEVICE} | checkpoint {checkpoint}")
+
+# Load the image list before rendering tabs so missing dataset files produce
+# a useful setup message rather than an HTTP connection error.
+try:
+    images = test_images()
+except FileNotFoundError as err:
+    st.error(f"Required dataset file not found: {err}. Add the COCO dataset to the project data directory before launching the application.")
+    st.stop()
 
 tab_text, tab_compare, tab_image, tab_eval, tab_models = st.tabs(
     ["Text to image", "Compare models", "Image to text", "Evaluation", "Models"]
@@ -53,12 +50,12 @@ tab_text, tab_compare, tab_image, tab_eval, tab_models = st.tabs(
 with tab_text:
     query = st.text_input("Query", "a man cutting a cake")
     if st.button("Search images", type="primary"):
-        hits = api("/text", query=query, tag=tag, k=k)
+        hits = svc.text_to_image(query=query, tag=tag, k=k)
         st.write(f"{len(hits)} results")
         cols = st.columns(4)
         for i, h in enumerate(hits):
             with cols[i % 4]:
-                st.image(str(IMG_DIR / f"{h['image_id']:012d}.jpg"))
+                st.image(str(svc.image_path(h["image_id"])))
                 st.write(f"{h['score']:.3f} | image {h['image_id']}")
                 st.caption(h["caption"])
 
@@ -67,20 +64,20 @@ with tab_compare:
     if st.button("Compare models", type="primary"):
         for m in ready:
             st.subheader(labels[m["tag"]])
-            hits = api("/text", query=query, tag=m["tag"], k=4)
+            hits = svc.text_to_image(query=query, tag=m["tag"], k=4)
             cols = st.columns(4)
             for i, h in enumerate(hits):
                 with cols[i % 4]:
-                    st.image(str(IMG_DIR / f"{h['image_id']:012d}.jpg"))
+                    st.image(str(svc.image_path(h["image_id"])))
                     st.write(f"{h['score']:.3f} | image {h['image_id']}")
 
 with tab_image:
-    options = {f"{im['image_id']} | {im['caption'][:60]}": im["image_id"] for im in test_images()}
+    options = {f"{im['image_id']} | {im['caption'][:60]}": im["image_id"] for im in images}
     choice = st.selectbox("Image", list(options))
     if st.button("Describe image", type="primary"):
         image_id = options[choice]
-        hits = api("/image", image_id=image_id, tag=tag, k=k)
-        st.image(str(IMG_DIR / f"{image_id:012d}.jpg"))
+        hits = svc.image_to_text(image_id=image_id, tag=tag, k=k)
+        st.image(str(svc.image_path(image_id)))
         for h in hits:
             st.write(f"{h['score']:.3f} | {h['caption']}")
 
