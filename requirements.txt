@@ -1,0 +1,14 @@
+streamlit
+torch
+torchvision
+transformers
+numpy
+pandas
+plotly
+matplotlib
+Pillow
+scikit-learn
+huggingface-hub
+fastapi
+uvicorn
+requests
